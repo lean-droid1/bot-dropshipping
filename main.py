@@ -57,8 +57,8 @@ ENVIO_GRATIS_MIN   = 100000  # Activar envio gratis en productos >= este precio
 # Estos productos tienen envío caro (~$200.000), se les pone cartel manual en la foto
 PRODUCTOS_PESADOS_IDS = {3643182, 3643163, 3643153, 3643173}
 
-CICLO_MINUTOS    = int(os.environ.get("CICLO_MINUTOS", "15") or 15)       # de día, cada cuántos minutos monitorea
-CICLO_NOCHE_MIN  = int(os.environ.get("CICLO_NOCHE_MIN", "60") or 60)     # de noche (menos cambios), cada cuántos minutos
+CICLO_MINUTOS    = int(os.environ.get("CICLO_MINUTOS", "30") or 30)       # de día, cada cuántos minutos monitorea (antes 15: la mitad de pedidos al Web Unlocker)
+CICLO_NOCHE_MIN  = int(os.environ.get("CICLO_NOCHE_MIN", "120") or 120)   # de noche (menos cambios), cada cuántos minutos
 NOCHE_DESDE      = int(os.environ.get("NOCHE_DESDE", "21") or 21)          # hora AR en que arranca la "noche"
 NOCHE_HASTA      = int(os.environ.get("NOCHE_HASTA", "8") or 8)            # hora AR en que vuelve el ritmo de día
 THORDATA_USD_1K  = float(os.environ.get("THORDATA_USD_1K", "1.30") or 1.30)  # precio por 1.000 pedidos del Web Unlocker (para estimar el gasto)
@@ -1228,8 +1228,11 @@ def _via_thordata(url, params=None):
         print(f"⚠️ ThorData sin JSON util: {(r.text or '')[:120]}")
         # Algunos errores de saldo vienen con HTTP 200 y un JSON de error
         _diag_falla("thordata", None, "respuesta sin datos: " + (r.text or "")[:150])
-        if _diag["thordata"].get("credito"): break
-        time.sleep(2)
+        if not _diag["thordata"].get("credito"):
+            # ThorData cobra toda respuesta HTTP 200 aunque no traiga datos: se cuenta en el consumo
+            # y NO se reintenta acá (el reintento de la página lo maneja scrapear_proveedor).
+            _diag["n_thordata"] = _diag.get("n_thordata", 0) + 1
+        break
     return None
 
 # Sesion curl_cffi caliente reutilizable (IP sticky + cookie cf_clearance de Cloudflare)
@@ -1526,9 +1529,9 @@ def scrapear_proveedor(excluidas=None, completa=None):
         if not r or r.status_code not in (200, 201, 202):
             codigo = r.status_code if r is not None else 'None'
             print(f"❌ Proveedor HTTP {codigo}")
-            if not via_scraperapi and reintentos_pag < 2:
+            if not via_scraperapi and reintentos_pag < 1:   # 1 solo reintento: cada intento puede ser un pedido cobrado
                 reintentos_pag += 1
-                print(f"🔁 Reintentando la página {pagina} ({reintentos_pag}/2) en {10 * reintentos_pag}s...")
+                print(f"🔁 Reintentando la página {pagina} ({reintentos_pag}/1) en {10 * reintentos_pag}s...")
                 _prov_cf_sess = None
                 time.sleep(10 * reintentos_pag)
                 continue
@@ -2199,7 +2202,7 @@ def revisar_servicios_proveedor(hubo_datos):
     elif n >= 2:
         motivos = "\n".join(f"• {s}: {_md(v.get('ultimo', ''))}" for s, v in d.items() if v.get("ultimo"))
         alerta("proveedor", "No puedo leer el catálogo del proveedor",
-               f"Van {n} ciclos seguidos sin datos (unos {n * CICLO_MINUTOS} min). La web queda con los últimos precios y stock."
+               f"Van {n} ciclos seguidos sin datos. La web queda con los últimos precios y stock."
                + (f"\n{motivos}" if motivos else ""))
 
 def _bloque(titulo, lineas, max_lineas=15):
