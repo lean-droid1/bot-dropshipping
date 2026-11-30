@@ -1127,7 +1127,10 @@ def _via_scraperapi(url, params=None):
 
 # ── ThorData Web Unlocker / Universal Scraping API (resuelve el challenge JS de Cloudflare) ──
 THORDATA_TOKEN = _e("THORDATA_TOKEN")
-THORDATA_URL   = "https://webunlocker.thordata.com/request"
+THORDATA_URLS  = []
+for _u in (_e("THORDATA_URL"), "https://webunlocker.thordata.com/request", "https://universalapi.thordata.com/request"):
+    if _u and _u not in THORDATA_URLS: THORDATA_URLS.append(_u)
+_thor_ep = {"i": 0}   # índice de la dirección de ThorData que anduvo última
 
 class _ThorResp:
     """Respuesta minima compatible con requests.Response (status_code/.text/.json())."""
@@ -1195,6 +1198,19 @@ def _extraer_json(texto):
             pass
     return None
 
+def _thor_sin_saldo(status, texto):
+    """True si ThorData contestó 'sin saldo / token inválido' (no se cobra): HTTP 401/402 o un JSON {"code":401,...}."""
+    if status in (401, 402):
+        return True
+    t = (texto or "").lstrip()
+    if t[:1] == "{":
+        try:
+            import json as _json
+            return str(_json.loads(t[:2000], strict=False).get("code")) in ("401", "402")
+        except Exception:
+            return False
+    return False
+
 def _via_thordata(url, params=None):
     if not THORDATA_TOKEN:
         return None
@@ -1208,35 +1224,45 @@ def _via_thordata(url, params=None):
         "Authorization": f"Bearer {THORDATA_TOKEN}",
         "Content-Type": "application/x-www-form-urlencoded",
     }
-    # Web Unlocker: renderiza JS y resuelve Cloudflare automaticamente (type=html => cuerpo crudo)
-    for intento in range(2):
-        try:
-            # js_render + follow_redirect como el Playground: sin js_render ThorData lo cobra como "Webpage" (créditos)
-            # y no como Web Unlocker (respuestas); con js_render el JSON llega dentro de un <pre> (lo saca _extraer_json)
-            r = requests.post(THORDATA_URL, headers=headers,
-                              data={"url": target, "type": "html", "js_render": "True", "follow_redirect": "True"}, timeout=90)
-        except Exception as e:
-            print(f"⚠️ ThorData (intento {intento+1}/2): {e}")
-            _diag_falla("thordata", None, type(e).__name__)
-            time.sleep(3); continue
-        if r.status_code != 200:
-            print(f"⚠️ ThorData HTTP {r.status_code}: {(r.text or '')[:120]}")
-            _diag_falla("thordata", r.status_code, (r.text or "")[:200])
-            if r.status_code in (401, 402): break   # sin crédito o token inválido: no insistir
-            time.sleep(2); continue
-        crudo = _extraer_json(r.text)
-        if crudo:
-            print("✅ ThorData OK")
-            _diag_ok("thordata")
-            return _ThorResp(200, crudo)
-        print(f"⚠️ ThorData sin JSON util: {(r.text or '')[:120]}")
-        # Algunos errores de saldo vienen con HTTP 200 y un JSON de error
-        _diag_falla("thordata", None, "respuesta sin datos: " + (r.text or "")[:150])
-        if not _diag["thordata"].get("credito"):
+    # js_render + follow_redirect como el Playground; con js_render el JSON llega dentro de un <pre> (lo saca _extraer_json)
+    data = {"url": target, "type": "html", "js_render": "True", "follow_redirect": "True"}
+    # ThorData tiene dos direcciones; según cuál se use, cobra de Web Unlocker (respuestas) o de Webpage (créditos).
+    # Si una contesta "sin saldo" se prueba la otra, y se recuerda la que anduvo para los próximos pedidos.
+    i0 = _thor_ep["i"] % len(THORDATA_URLS)
+    sin_saldo = None
+    for ep in THORDATA_URLS[i0:] + THORDATA_URLS[:i0]:
+        for intento in range(2):
+            try:
+                r = requests.post(ep, headers=headers, data=data, timeout=90)
+            except Exception as e:
+                print(f"⚠️ ThorData {ep} (intento {intento+1}/2): {e}")
+                _diag_falla("thordata", None, type(e).__name__)
+                time.sleep(3); continue
+            texto = r.text or ""
+            if _thor_sin_saldo(r.status_code, texto):
+                print(f"⚠️ ThorData {ep}: sin saldo — {texto[:120]}")
+                sin_saldo = (r.status_code, texto[:200])
+                break   # no se cobra: probar la otra dirección
+            if r.status_code != 200:
+                print(f"⚠️ ThorData HTTP {r.status_code}: {texto[:120]}")
+                _diag_falla("thordata", r.status_code, texto[:200])
+                time.sleep(2); continue
+            crudo = _extraer_json(texto)
+            if crudo:
+                if THORDATA_URLS.index(ep) != _thor_ep["i"]:
+                    _thor_ep["i"] = THORDATA_URLS.index(ep)
+                    print(f"ℹ️ ThorData: se usa {ep}")
+                print("✅ ThorData OK")
+                _diag_ok("thordata")
+                return _ThorResp(200, crudo)
+            print(f"⚠️ ThorData sin JSON util: {texto[:120]}")
+            _diag_falla("thordata", None, "respuesta sin datos: " + texto[:150])
             # ThorData cobra toda respuesta HTTP 200 aunque no traiga datos: se cuenta en el consumo
             # y NO se reintenta acá (el reintento de la página lo maneja scrapear_proveedor).
             _diag["n_thordata"] = _diag.get("n_thordata", 0) + 1
-        break
+            return None
+    if sin_saldo:   # todas las direcciones dijeron "sin saldo": recién ahí se avisa por Telegram
+        _diag_falla("thordata", sin_saldo[0] if sin_saldo[0] != 200 else None, "respuesta sin datos: " + sin_saldo[1])
     return None
 
 # Sesion curl_cffi caliente reutilizable (IP sticky + cookie cf_clearance de Cloudflare)
