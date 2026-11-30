@@ -34,7 +34,9 @@ except Exception:
 # ══════════════════════════════════════════════════════════════════════════════
 DB_FILE          = "estado_productos.json"
 API_BASE         = "https://developers.tiendanegocio.com/v1"
-PROV_API         = "https://rxzweb.com/wp-json/wc/store/v1/products"
+# Misma API WooCommerce que /wp-json/wc/store/v1/products, pero por ?rest_route= (Cloudflare la deja pasar con el
+# Web Unlocker; /wp-json/ fallaba). Una variante suelta queda como f"{PROV_API}/{id}" → ?rest_route=/wc/store/v1/products/{id}
+PROV_API         = "https://rxzweb.com/?rest_route=/wc/store/v1/products"
 USER_AGENT       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 # ── ComerciApp (web nueva de Leandro) — destino de la sincronización ──────────
@@ -1101,7 +1103,7 @@ def _via_scraperapi(url, params=None):
         return None
     target = url
     if params:
-        target += "?" + "&".join(f"{k}={v}" for k, v in params.items())
+        target += ("&" if "?" in target else "?") + "&".join(f"{k}={v}" for k, v in params.items())
     for i, key in enumerate(keys, 1):
         try:
             r = requests.get(SCRAPERAPI_URL, params={
@@ -1209,8 +1211,10 @@ def _via_thordata(url, params=None):
     # Web Unlocker: renderiza JS y resuelve Cloudflare automaticamente (type=html => cuerpo crudo)
     for intento in range(2):
         try:
+            # js_render + follow_redirect como el Playground: sin js_render ThorData lo cobra como "Webpage" (créditos)
+            # y no como Web Unlocker (respuestas); con js_render el JSON llega dentro de un <pre> (lo saca _extraer_json)
             r = requests.post(THORDATA_URL, headers=headers,
-                              data={"url": target, "type": "html"}, timeout=90)
+                              data={"url": target, "type": "html", "js_render": "True", "follow_redirect": "True"}, timeout=90)
         except Exception as e:
             print(f"⚠️ ThorData (intento {intento+1}/2): {e}")
             _diag_falla("thordata", None, type(e).__name__)
