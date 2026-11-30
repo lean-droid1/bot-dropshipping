@@ -1128,7 +1128,8 @@ def _via_scraperapi(url, params=None):
 # ── ThorData Web Unlocker / Universal Scraping API (resuelve el challenge JS de Cloudflare) ──
 THORDATA_TOKEN = _e("THORDATA_TOKEN")
 THORDATA_URLS  = []
-for _u in (_e("THORDATA_URL"), "https://webunlocker.thordata.com/request", "https://universalapi.thordata.com/request"):
+# /webunlocker cobra del saldo de Web Unlocker (respuestas, como el Playground); /request cobra de Webpage (créditos x6).
+for _u in (_e("THORDATA_URL"), "https://webunlocker.thordata.com/webunlocker", "https://webunlocker.thordata.com/request", "https://universalapi.thordata.com/request"):
     if _u and _u not in THORDATA_URLS: THORDATA_URLS.append(_u)
 _thor_ep = {"i": 0}   # índice de la dirección de ThorData que anduvo última
 
